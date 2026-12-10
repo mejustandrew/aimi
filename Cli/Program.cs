@@ -93,31 +93,36 @@ internal static class Program
             Height = 1,
             WindowStyle = unchecked((int)0x80000000), // WS_POPUP without WS_VISIBLE
         });
-        var report = await BrowserInspection.RunAsync(
-            window.Handle, files, options.Inventory, options.Sha256, options.Pair, cancellationToken);
-
+        var spoolDirectory = output is null ? Path.GetTempPath() : Path.GetDirectoryName(output)!;
+        var temporary = Path.Combine(spoolDirectory, $".inspector-{Guid.NewGuid():N}.tmp");
+        var fileOptions = FileOptions.Asynchronous | FileOptions.SequentialScan;
         if (output is null)
-            await Console.Out.WriteLineAsync(report.AsMemory(), cancellationToken);
-        else
-            await WriteReportAsync(output, report, cancellationToken);
-    }
-
-    private static async Task WriteReportAsync(string destination, string report, CancellationToken cancellationToken)
-    {
-        var temporary = Path.Combine(Path.GetDirectoryName(destination)!, $".inspector-{Guid.NewGuid():N}.tmp");
-        var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            fileOptions |= FileOptions.DeleteOnClose;
+        var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 65536, fileOptions);
         try
         {
             await using (stream)
-            await using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
-                await writer.WriteLineAsync(report.AsMemory(), cancellationToken);
+            {
+                await using (var writer = new StreamWriter(stream, new UTF8Encoding(false), leaveOpen: true))
+                    await BrowserInspection.RunAsync(
+                        window.Handle, files, options.Inventory, options.Sha256, options.Pair, writer, cancellationToken);
 
-            cancellationToken.ThrowIfCancellationRequested();
-            File.Move(temporary, destination);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (output is null)
+                {
+                    stream.Position = 0;
+                    using var stdout = Console.OpenStandardOutput();
+                    await stream.CopyToAsync(stdout, cancellationToken);
+                }
+            }
+
+            if (output is not null)
+                File.Move(temporary, output);
         }
         finally
         {
-            File.Delete(temporary);
+            if (output is not null)
+                File.Delete(temporary);
         }
     }
 }

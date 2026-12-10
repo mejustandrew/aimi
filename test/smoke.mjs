@@ -67,6 +67,32 @@ try {
   const unsupported = join(work, 'unsupported.txt');
   await writeFile(unsupported, 'Plain text');
   assert.match(run(['inspect', unsupported], 1).stderr, /No supported model file/);
+
+  const brokenOnnx = join(work, 'broken.onnx');
+  await writeFile(brokenOnnx, Buffer.of(0xff));
+  const unusedOutput = join(work, 'incomplete.json');
+  assert.equal(run(['inspect', weights, brokenOnnx], 1).stdout, '');
+  run(['inspect', weights, brokenOnnx, '--output', unusedOutput], 1);
+  await assert.rejects(readFile(unusedOutput), { code: 'ENOENT' });
+
+  const longText = '🌍'.repeat(600_000);
+  const ggufPrefix = Buffer.alloc(24);
+  ggufPrefix.write('GGUF');
+  ggufPrefix.writeUInt32LE(3, 4);
+  ggufPrefix.writeBigUInt64LE(1n, 16);
+  const key = Buffer.from('general.description');
+  const keyLength = Buffer.alloc(8);
+  keyLength.writeBigUInt64LE(BigInt(key.length));
+  const value = Buffer.from(longText);
+  const valueHeader = Buffer.alloc(12);
+  valueHeader.writeUInt32LE(8); // GGUF string.
+  valueHeader.writeBigUInt64LE(BigInt(value.length), 4);
+  const bigModel = join(work, 'large-report.gguf');
+  const bigReport = join(work, 'large-report.json');
+  await writeFile(bigModel, Buffer.concat([ggufPrefix, keyLength, key, valueHeader, value]));
+  run(['inventory', bigModel, '-o', bigReport]);
+  assert.equal(JSON.parse(await readFile(bigReport, 'utf8')).entries[0].report.metadata['general.description'], longText);
+
   console.log('Desktop CLI smoke test passed.');
 } finally {
   await rm(work, { recursive: true, force: true });

@@ -1,3 +1,4 @@
+using System.IO;
 using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
 
@@ -9,9 +10,9 @@ public static class BrowserInspection
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    public static async Task<string> RunAsync(
+    public static async Task RunAsync(
         IntPtr parentWindow, IReadOnlyList<SelectedFile> files, bool inventory, bool sha256,
-        GgufPair? ggufPair, CancellationToken cancellationToken)
+        GgufPair? ggufPair, TextWriter output, CancellationToken cancellationToken)
     {
         var environment = await BrowserHost.CreateEnvironmentAsync(console: true).WaitAsync(cancellationToken);
         var controller = await environment.CreateCoreWebView2ControllerAsync(parentWindow).WaitAsync(cancellationToken);
@@ -22,10 +23,9 @@ public static class BrowserInspection
             BrowserHost.Configure(browser);
 
             var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var report = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-            void Fail(string message)
+            var report = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            void Fail(Exception error)
             {
-                var error = new InvalidOperationException(message);
                 if (!ready.TrySetException(error))
                     report.TrySetException(error);
             }
@@ -33,24 +33,41 @@ public static class BrowserInspection
             browser.NavigationCompleted += (_, args) =>
             {
                 if (!args.IsSuccess)
-                    Fail($"The inspection page failed to load ({args.WebErrorStatus}).");
+                    Fail(new InvalidOperationException($"The inspection page failed to load ({args.WebErrorStatus})."));
             };
-            browser.ProcessFailed += (_, args) => Fail($"The browser process failed ({args.ProcessFailedKind}).");
-            browser.WebMessageReceived += (sender, args) =>
+            browser.ProcessFailed += (_, args) =>
+                Fail(new InvalidOperationException($"The browser process failed ({args.ProcessFailedKind})."));
+            browser.WebMessageReceived += async (sender, args) =>
             {
                 if (args.Source != BrowserHost.CliPage)
                     return;
 
-                using var message = JsonDocument.Parse(args.WebMessageAsJson);
-                var value = message.RootElement;
-                if (value.TryGetProperty("ready", out _))
-                    ready.TrySetResult();
-                else if (value.TryGetProperty("error", out var error))
-                    Fail(error.GetString() ?? "Inspection failed.");
-                else if (value.TryGetProperty("report", out var result) && result.GetString() is { } json)
-                    report.TrySetResult(json);
-                else
-                    Fail("The inspection page returned an invalid response.");
+                try
+                {
+                    var json = args.WebMessageAsJson;
+                    if (json.StartsWith('"'))
+                    {
+                        var chunk = args.TryGetWebMessageAsString();
+                        await output.WriteAsync(chunk.AsMemory(), cancellationToken);
+                        browser.PostWebMessageAsString("next");
+                        return;
+                    }
+
+                    using var message = JsonDocument.Parse(json);
+                    var value = message.RootElement;
+                    if (value.TryGetProperty("ready", out _))
+                        ready.TrySetResult();
+                    else if (value.TryGetProperty("error", out var error))
+                        Fail(new InvalidOperationException(error.GetString() ?? "Inspection failed."));
+                    else if (value.TryGetProperty("complete", out _))
+                        report.TrySetResult();
+                    else
+                        Fail(new JsonException("The inspection page returned an invalid response."));
+                }
+                catch (Exception error)
+                {
+                    Fail(error);
+                }
             };
 
             browser.Navigate(BrowserHost.CliPage);
@@ -65,7 +82,7 @@ public static class BrowserInspection
                 sha256,
                 ggufPair,
             }, Json));
-            return await report.Task.WaitAsync(cancellationToken);
+            await report.Task.WaitAsync(cancellationToken);
         }
         finally
         {

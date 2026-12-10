@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="Cli/Inspector.Cli.csproj" />
+  <Project Path="Engine/Inspector.Engine.csproj" />
+  <Project Path="Gui/Inspector.Gui.csproj" />
+</Solution>

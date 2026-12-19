@@ -6,7 +6,9 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { modelParserRegistry } from '../../src/modelParserRegistry.js';
 import { createInputSet } from '../../src/modelInput.js';
+import { resolveModelSelection } from '../../src/modelSelection.js';
 import { reportForExport } from '../../src/reportDownload.js';
+import { graphBytes } from '../../test/fixtures/tflite.js';
 
 const cli = process.argv[2] ?? fileURLToPath(new URL('../Cli/bin/Debug/net10.0-windows/ai-model-inspector-cli.exe', import.meta.url));
 const artifacts = new URL('../artifacts/', import.meta.url);
@@ -20,6 +22,76 @@ function run(args, expected = 0) {
   if (error) throw error;
   assert.equal(status, expected, stderr);
   return { stdout, stderr };
+}
+
+async function checkReport(name, bytes) {
+  const path = join(work, name);
+  await writeFile(path, bytes);
+  const expected = await modelParserRegistry.inspect(createInputSet([new File([bytes], name)]));
+  assert.deepEqual(JSON.parse(run(['inspect', path]).stdout),
+    JSON.parse(JSON.stringify(reportForExport(expected, [name]))), name);
+}
+
+function npy() {
+  const header = "{'descr': '<f4', 'fortran_order': True, 'shape': (2, 3), }";
+  const padded = Buffer.from(header.padEnd(Math.ceil((header.length + 11) / 64) * 64 - 11, ' ') + '\n');
+  const prefix = Buffer.from([0x93, 0x4e, 0x55, 0x4d, 0x50, 0x59, 1, 0, 0, 0]);
+  prefix.writeUInt16LE(padded.length, 8);
+  return Buffer.concat([prefix, padded, Buffer.alloc(24)]);
+}
+
+function storedNpz(bytes) {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit++)
+      crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+  }
+  crc = (crc ^ 0xffffffff) >>> 0;
+  const name = Buffer.from('weight.npy');
+  const local = Buffer.alloc(30);
+  local.writeUInt32LE(0x04034b50);
+  local.writeUInt16LE(20, 4);
+  local.writeUInt32LE(crc, 14);
+  local.writeUInt32LE(bytes.length, 18);
+  local.writeUInt32LE(bytes.length, 22);
+  local.writeUInt16LE(name.length, 26);
+  const central = Buffer.alloc(46);
+  central.writeUInt32LE(0x02014b50);
+  central.writeUInt16LE(20, 4);
+  central.writeUInt16LE(20, 6);
+  central.writeUInt32LE(crc, 16);
+  central.writeUInt32LE(bytes.length, 20);
+  central.writeUInt32LE(bytes.length, 24);
+  central.writeUInt16LE(name.length, 28);
+  const footer = Buffer.alloc(22);
+  footer.writeUInt32LE(0x06054b50);
+  footer.writeUInt16LE(1, 8);
+  footer.writeUInt16LE(1, 10);
+  footer.writeUInt32LE(central.length + name.length, 12);
+  footer.writeUInt32LE(local.length + name.length + bytes.length, 16);
+  return Buffer.concat([local, name, bytes, central, name, footer]);
+}
+
+function gguf(metadata) {
+  const header = Buffer.alloc(24);
+  header.write('GGUF');
+  header.writeUInt32LE(3, 4);
+  header.writeBigUInt64LE(BigInt(Object.keys(metadata).length), 16);
+  const fields = [header];
+  for (const [key, value] of Object.entries(metadata)) {
+    const type = Buffer.alloc(4);
+    type.writeUInt32LE(8);
+    fields.push(text(key), type, text(value));
+  }
+  return Buffer.concat(fields);
+
+  function text(value) {
+    const bytes = Buffer.from(value);
+    const length = Buffer.alloc(8);
+    length.writeBigUInt64LE(BigInt(bytes.length));
+    return Buffer.concat([length, bytes]);
+  }
 }
 
 try {
@@ -44,6 +116,12 @@ try {
   assert.equal(inventory.validation[0].report.status, 'complete');
 
   const onnx = Uint8Array.of(0x08, 0x08, 0x3a, 0x03, 0x12, 0x01, 0x67);
+  await checkReport('graph.onnx', onnx);
+  await checkReport('array.onnx', npy());
+  await checkReport('arrays.npz', storedNpz(npy()));
+  await checkReport('renamed-tflite.onnx', Buffer.concat([graphBytes, Buffer.alloc(64 * 1024)]));
+  await checkReport('model.mlmodel', Buffer.from([0x08, 4, 0x12, 0, 0x9a, 0x19, 0]));
+  await checkReport('config.json', Buffer.from('{"model_type":"llama","hidden_size":1024}'));
   const onnxPath = join(work, 'model.onnx');
   await writeFile(onnxPath, onnx);
   assert.equal(run(['inspect', '--sha256', '--output', output, onnxPath]).stdout, '');
@@ -64,6 +142,17 @@ try {
   assert.deepEqual(ir.inputs, ['model.xml', 'model.bin']);
 
   assert.equal(run(['inspect', '--format', 'yaml', weights], 2).stdout, '');
+
+  const baseModel = gguf({ 'general.architecture': 'llama', 'general.type': 'model' });
+  const projector = gguf({ 'general.architecture': 'clip', 'general.type': 'mmproj' });
+  const baseName = 'example-Q4_K_M.gguf';
+  const projectorName = 'mmproj-example-F16.gguf';
+  await writeFile(join(work, baseName), baseModel);
+  await writeFile(join(work, projectorName), projector);
+  const [webPair] = await resolveModelSelection([new File([baseModel], baseName), new File([projector], projectorName)]);
+  assert.deepEqual(JSON.parse(run(['inspect', join(work, baseName), join(work, projectorName)]).stdout),
+    reportForExport(await webPair.inspect(), [baseName, projectorName]));
+
   const unsupported = join(work, 'unsupported.txt');
   await writeFile(unsupported, 'Plain text');
   assert.match(run(['inspect', unsupported], 1).stderr, /No supported model file/);

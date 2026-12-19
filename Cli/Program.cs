@@ -1,15 +1,15 @@
 using System.IO;
 using System.Text;
-using System.Windows.Interop;
-using System.Windows.Threading;
+using System.Text.Json;
 using Inspector.Engine;
 
 namespace Inspector.Cli;
 
 internal static class Program
 {
-    [STAThread]
-    private static int Main(string[] args)
+    private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, MaxDepth = 256 };
+
+    private static async Task<int> Main(string[] args)
     {
         Console.OutputEncoding = new UTF8Encoding(false);
         if (args.Length == 0 || args is ["--help" or "-h"] ||
@@ -38,34 +38,20 @@ internal static class Program
         };
         Console.CancelKeyPress += cancel;
 
-        var status = 1;
-        var dispatcher = Dispatcher.CurrentDispatcher;
-        dispatcher.BeginInvoke(async () =>
-        {
-            try
-            {
-                await RunAsync(options, cancellation.Token);
-                status = 0;
-            }
-            catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
-            {
-                Console.Error.WriteLine("Inspection canceled.");
-                status = 130;
-            }
-            catch (Exception error)
-            {
-                Console.Error.WriteLine($"Inspection failed: {error.Message}");
-            }
-            finally
-            {
-                dispatcher.BeginInvokeShutdown(DispatcherPriority.Background);
-            }
-        });
-
         try
         {
-            Dispatcher.Run();
-            return status;
+            await RunAsync(options, cancellation.Token);
+            return 0;
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            Console.Error.WriteLine("Inspection canceled.");
+            return 130;
+        }
+        catch (Exception error)
+        {
+            Console.Error.WriteLine($"Inspection failed: {error.Message}");
+            return 1;
         }
         finally
         {
@@ -84,15 +70,8 @@ internal static class Program
                 throw new DirectoryNotFoundException($"The destination directory does not exist: {output}");
         }
 
-        var files = SelectedFiles.Expand(options.Inputs);
+        var files = SelectedFiles.Expand(options.Inputs, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
-        // WebView2 needs an HWND and a dispatcher. A hidden popup supplies both without opening a GUI.
-        using var window = new HwndSource(new HwndSourceParameters("AI Model Inspector CLI")
-        {
-            Width = 1,
-            Height = 1,
-            WindowStyle = unchecked((int)0x80000000), // WS_POPUP without WS_VISIBLE
-        });
         var spoolDirectory = output is null ? Path.GetTempPath() : Path.GetDirectoryName(output)!;
         var temporary = Path.Combine(spoolDirectory, $".inspector-{Guid.NewGuid():N}.tmp");
         var fileOptions = FileOptions.Asynchronous | FileOptions.SequentialScan;
@@ -103,9 +82,12 @@ internal static class Program
         {
             await using (stream)
             {
-                await using (var writer = new StreamWriter(stream, new UTF8Encoding(false), leaveOpen: true))
-                    await BrowserInspection.RunAsync(
-                        window.Handle, files, options.Inventory, options.Sha256, options.Pair, writer, cancellationToken);
+                if (options.Inventory)
+                    await JsonSerializer.SerializeAsync(stream, NativeInspection.Inventory(files, cancellationToken),
+                        Json, cancellationToken);
+                else
+                    await WriteInspectionAsync(stream, files, options, cancellationToken);
+                await stream.WriteAsync("\n"u8.ToArray(), cancellationToken);
 
                 cancellationToken.ThrowIfCancellationRequested();
                 if (output is null)
@@ -124,5 +106,19 @@ internal static class Program
             if (output is not null)
                 File.Delete(temporary);
         }
+    }
+
+    private static async Task WriteInspectionAsync(Stream stream, IReadOnlyList<SelectedFile> files,
+        CommandLine options, CancellationToken token)
+    {
+        var candidates = NativeInspection.Resolve(files, options.Pair, token);
+        if (candidates.Count == 1)
+        {
+            await JsonSerializer.SerializeAsync(stream, candidates[0].Inspect(options.Sha256, token), Json, token);
+            return;
+        }
+
+        var reports = candidates.Select(candidate => candidate.Inspect(options.Sha256, token));
+        await JsonSerializer.SerializeAsync(stream, reports, Json, token);
     }
 }

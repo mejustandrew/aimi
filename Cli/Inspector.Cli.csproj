@@ -1,8 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <DisableWinExeOutputInference>true</DisableWinExeOutputInference>
-    <UseWPF>true</UseWPF>
     <AssemblyName>ai-model-inspector-cli</AssemblyName>
   </PropertyGroup>
   <ItemGroup>

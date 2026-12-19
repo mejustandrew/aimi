@@ -6,7 +6,7 @@ public sealed record SelectedFile(string FullPath, string Path, string Name);
 
 public static class SelectedFiles
 {
-    public static IReadOnlyList<SelectedFile> Expand(IEnumerable<string> inputs)
+    public static IReadOnlyList<SelectedFile> Expand(IEnumerable<string> inputs, CancellationToken cancellationToken = default)
     {
         var sources = inputs.Select(Path.GetFullPath).ToArray();
         if (sources.Length == 0)
@@ -17,13 +17,14 @@ public static class SelectedFiles
 
         foreach (var source in sources)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (HasGitSegment(source))
                 continue;
 
             if (File.Exists(source))
                 Add(source, commonDirectory ?? Path.GetDirectoryName(source)!);
             else if (Directory.Exists(source))
-                foreach (var file in Enumerate(source))
+                foreach (var file in Enumerate(source, cancellationToken))
                     Add(file, commonDirectory ?? Directory.GetParent(source)?.FullName ?? source);
             else
                 throw new FileNotFoundException($"Input does not exist: {source}");
@@ -61,10 +62,11 @@ public static class SelectedFiles
         path.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
             .Contains(".git", StringComparer.OrdinalIgnoreCase);
 
-    private static IEnumerable<string> Enumerate(string directory)
+    private static IEnumerable<string> Enumerate(string directory, CancellationToken cancellationToken)
     {
         foreach (var entry in Directory.EnumerateFileSystemEntries(directory).Order(StringComparer.Ordinal))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (Path.GetFileName(entry).Equals(".git", StringComparison.OrdinalIgnoreCase))
                 continue;
 
@@ -74,7 +76,7 @@ public static class SelectedFiles
 
             if (attributes.HasFlag(FileAttributes.Directory))
             {
-                foreach (var file in Enumerate(entry))
+                foreach (var file in Enumerate(entry, cancellationToken))
                     yield return file;
             }
             else

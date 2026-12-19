@@ -1,15 +1,84 @@
 <Window x:Class="Inspector.Gui.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:wv="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
-        Title="AI Model Inspector" Width="1280" Height="870" MinWidth="460" MinHeight="480"
-        WindowStartupLocation="CenterScreen" Loaded="StartInspector">
-    <Grid>
-        <TextBlock x:Name="Status" Text="Starting AI Model Inspector…" TextWrapping="Wrap" Margin="24"
-                   HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="580" />
-        <wv:WebView2 x:Name="InspectorView" Visibility="Hidden" />
-        <wv:WebView2 x:Name="CompareView" Visibility="Hidden" />
-        <wv:WebView2 x:Name="SamplesView" Visibility="Hidden" />
-        <wv:WebView2 x:Name="OtherPageView" Visibility="Hidden" />
+        xmlns:local="clr-namespace:Inspector.Gui"
+        Title="AI Model Inspector" Width="1140" Height="780" MinWidth="580" MinHeight="480"
+        WindowStartupLocation="CenterScreen" Background="#F4F6FA" Foreground="#182636"
+        FontFamily="Segoe UI" FontSize="14" UseLayoutRounding="True">
+    <Window.Resources>
+        <Style TargetType="Button">
+            <Setter Property="Padding" Value="11,5"/>
+            <Setter Property="Margin" Value="0,0,8,0"/>
+            <Setter Property="MinHeight" Value="30"/>
+        </Style>
+        <Style TargetType="TabItem">
+            <Setter Property="Padding" Value="18,7"/>
+        </Style>
+    </Window.Resources>
+    <Grid Margin="24,18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+        <TextBlock Text="AI Model Inspector" FontSize="26" FontWeight="SemiBold" Margin="0,0,0,16"/>
+        <TabControl Grid.Row="1" x:Name="Navigation" Background="White">
+            <TabItem Header="_Inspect" x:Name="InspectTab">
+                <Grid Margin="16">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                    <local:ModelPicker x:Name="InspectPicker" Label="Model files or folder" SupportsInventory="True"/>
+                    <local:ReportView x:Name="InspectReport" Grid.Row="1" Margin="0,12,0,0"/>
+                </Grid>
+            </TabItem>
+            <TabItem Header="_Compare">
+                <Grid Margin="16">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                    <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                        <local:ModelPicker x:Name="LeftPicker" Label="Model A" Margin="0,0,8,0"/>
+                        <local:ModelPicker x:Name="RightPicker" Label="Model B" Grid.Column="1" Margin="8,0,0,0"/>
+                    </Grid>
+                    <WrapPanel Grid.Row="1" Margin="0,12">
+                        <Button Content="Compare reports" Click="CompareModels"/>
+                        <Button Content="Export comparison JSON" x:Name="ExportComparison" IsEnabled="False" Click="SaveComparison"/>
+                        <CheckBox x:Name="ShowEqual" Margin="8,0" VerticalAlignment="Center" Content="Show unchanged fields"
+                                  Checked="FilterComparison" Unchecked="FilterComparison"/>
+                        <TextBox x:Name="CompareFilter" Width="140" Margin="0,0,8,0" VerticalContentAlignment="Center"
+                                 TextChanged="FilterComparison" AutomationProperties.Name="Filter comparison fields"/>
+                        <TextBlock x:Name="CompareStatus" Margin="8,0" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+                    </WrapPanel>
+                    <DataGrid Grid.Row="2" x:Name="ComparisonGrid" IsReadOnly="True" CanUserAddRows="False" AutoGenerateColumns="False"
+                              HeadersVisibility="Column" EnableRowVirtualization="True">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Field" Binding="{Binding Name}" Width="2*"/>
+                            <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="105"/>
+                            <DataGridTextColumn Header="Model A" Binding="{Binding Left}" Width="3*"/>
+                            <DataGridTextColumn Header="Model B" Binding="{Binding Right}" Width="3*"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </Grid>
+            </TabItem>
+            <TabItem Header="_Samples">
+                <Grid Margin="16">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                    <WrapPanel>
+                        <Button Content="NVIDIA Nemotron 3.5 Bolt E4B 4GB" Click="OpenSample" Tag="nvidia-nemotron-3-5-bolt-e4b-4gb"/>
+                        <Button Content="Qwen3.8-27B" Click="OpenSample" Tag="qwen3-8-27b"/>
+                        <TextBlock x:Name="SampleStatus" VerticalAlignment="Center" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                    </WrapPanel>
+                    <local:ReportView Grid.Row="1" x:Name="SampleReport" Margin="0,12,0,0"/>
+                </Grid>
+            </TabItem>
+            <TabItem Header="_Memory Estimator">
+                <local:MemoryPlanner Margin="16"/>
+            </TabItem>
+            <TabItem Header="_Reference">
+                <DockPanel Margin="16">
+                    <ComboBox DockPanel.Dock="Top" x:Name="ReferencePicker" Margin="0,0,0,8"
+                              DisplayMemberPath="Title" AutomationProperties.Name="Reference guide"
+                              SelectionChanged="SelectReference"/>
+                    <FlowDocumentScrollViewer VerticalScrollBarVisibility="Auto" x:Name="ReferenceViewer"/>
+                </DockPanel>
+            </TabItem>
+        </TabControl>
     </Grid>
 </Window>

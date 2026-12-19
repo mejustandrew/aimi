@@ -117,6 +117,19 @@ try {
 
   const onnx = Uint8Array.of(0x08, 0x08, 0x3a, 0x03, 0x12, 0x01, 0x67);
   await checkReport('graph.onnx', onnx);
+  const field = (number, payload) => {
+    const bytes = Buffer.from(payload);
+    return Buffer.concat([Buffer.of(number * 8 + 2, bytes.length), bytes]);
+  };
+  const firstNode = field(1, Buffer.concat([field(1, 'x'), field(2, 'y'), field(4, 'Identity')]));
+  const traceGraph = Buffer.concat([firstNode, field(11, field(1, 'x')), field(12, field(1, 'y'))]);
+  const traceOnnx = join(work, 'first-node.onnx');
+  await writeFile(traceOnnx, Buffer.concat([Buffer.of(8, 8), field(7, traceGraph)]));
+  const trace = JSON.parse(run(['inspect', traceOnnx]).stdout).graph.dependencyTrace;
+  assert.deepEqual(trace.forward.nodeIds, [0]);
+  assert.deepEqual(trace.backward.nodeIds, [0]);
+  assert.deepEqual(trace.outputSummaries[0].connectedStarts, ['x']);
+
   await checkReport('array.onnx', npy());
   await checkReport('arrays.npz', storedNpz(npy()));
   await checkReport('renamed-tflite.onnx', Buffer.concat([graphBytes, Buffer.alloc(64 * 1024)]));

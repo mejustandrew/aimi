@@ -1,0 +1,58 @@
+<UserControl x:Class="Inspector.Gui.MemoryPlanner"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel MaxWidth="720" HorizontalAlignment="Left">
+            <TextBlock Text="Plan inference memory" FontSize="20" FontWeight="SemiBold"/>
+            <TextBlock Margin="0,6,0,14" TextWrapping="Wrap" Foreground="#4F6278"
+                       Text="Estimate weight memory, the KV cache, and runtime overhead for a full-attention decoder."/>
+            <UniformGrid Columns="2">
+                <StackPanel Margin="0,0,12,8">
+                    <Label Content="Stored parameters (billions)" Target="{Binding ElementName=Parameters}"/>
+                    <TextBox x:Name="Parameters" Text="4.45"/>
+                </StackPanel>
+                <StackPanel Margin="0,0,12,8">
+                    <Label Content="Weight quantization" Target="{Binding ElementName=QuantizationPicker}"/>
+                    <ComboBox x:Name="QuantizationPicker" DisplayMemberPath="Name" SelectionChanged="QuantizationChanged"/>
+                </StackPanel>
+                <StackPanel Margin="0,0,12,8">
+                    <Label Content="Custom effective bits per weight" Target="{Binding ElementName=Bits}"/>
+                    <TextBox x:Name="Bits" Text="8.73"/>
+                </StackPanel>
+                <StackPanel Margin="0,0,12,8">
+                    <Label Content="Attention layers" Target="{Binding ElementName=Layers}"/>
+                    <TextBox x:Name="Layers" Text="32"/>
+                </StackPanel>
+                <StackPanel Margin="0,0,12,8">
+                    <Label Content="KV heads per layer" Target="{Binding ElementName=Heads}"/>
+                    <TextBox x:Name="Heads" Text="8"/>
+                </StackPanel>
+                <StackPanel Margin="0,0,12,8">
+                    <Label Content="Key dimension per head" Target="{Binding ElementName=KeySize}"/>
+                    <TextBox x:Name="KeySize" Text="128"/>
+                </StackPanel>
+                <StackPanel Margin="0,0,12,8">
+                    <Label Content="Value dimension per head" Target="{Binding ElementName=ValueSize}"/>
+                    <TextBox x:Name="ValueSize" Text="128"/>
+                </StackPanel>
+                <StackPanel Margin="0,0,12,8">
+                    <Label Content="Cached tokens per sequence" Target="{Binding ElementName=Context}"/>
+                    <TextBox x:Name="Context" Text="4096"/>
+                </StackPanel>
+                <StackPanel Margin="0,0,12,8">
+                    <Label Content="Parallel sequences" Target="{Binding ElementName=Sequences}"/>
+                    <TextBox x:Name="Sequences" Text="1"/>
+                </StackPanel>
+                <StackPanel Margin="0,0,12,8">
+                    <Label Content="KV cache precision" Target="{Binding ElementName=Precision}"/>
+                    <ComboBox x:Name="Precision" SelectedIndex="1">
+                        <ComboBoxItem Content="FP16 / BF16 (2 bytes)"/>
+                        <ComboBoxItem Content="FP32 (4 bytes)"/>
+                    </ComboBox>
+                </StackPanel>
+            </UniformGrid>
+            <Button Content="Calculate" Click="Calculate" HorizontalAlignment="Left" Margin="0,10,0,0"/>
+            <TextBlock x:Name="Result" Margin="0,10,0,0" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

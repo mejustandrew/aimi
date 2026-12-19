@@ -1,170 +1,170 @@
-using System.ComponentModel;
-using System.Diagnostics;
+using System.IO;
 using System.Text.Json;
 using System.Windows;
-using Inspector.Engine;
-using Microsoft.Web.WebView2.Core;
-using Microsoft.Web.WebView2.Wpf;
+using System.Windows.Controls;
+using Microsoft.Win32;
 
 namespace Inspector.Gui;
 
 public partial class MainWindow : Window
 {
-    private readonly Dictionary<string, WebView2> tabs;
-    private WebView2? activeView;
-    private Task? otherPageInitialization;
-    private bool closed;
+    internal static readonly JsonSerializerOptions ReportJson = new() { WriteIndented = true, MaxDepth = 256 };
+    internal static readonly JsonSerializerOptions ReportData = new() { MaxDepth = 256 };
+    private IReadOnlyList<ComparisonRow> comparison = [];
+    private CancellationTokenSource? comparisonWork;
+    private CancellationTokenSource? sampleWork;
+    private bool referenceLoaded;
 
     public MainWindow()
     {
         InitializeComponent();
-        tabs = new()
+        InspectPicker.SelectionChanged += (_, _) => InspectReport.ShowDocument(InspectPicker.SelectedReport);
+        LeftPicker.SelectionChanged += ClearComparison;
+        RightPicker.SelectionChanged += ClearComparison;
+        ReferenceViewer.IsVisibleChanged += (_, _) =>
         {
-            ["/index.html"] = InspectorView,
-            ["/compare.html"] = CompareView,
-            ["/samples/index.html"] = SamplesView,
+            if (ReferenceViewer.IsVisible && !referenceLoaded)
+            {
+                ReferencePicker.ItemsSource = ReferenceContent.List();
+                ReferencePicker.SelectedIndex = 0;
+                referenceLoaded = true;
+            }
         };
     }
 
-    private async void StartInspector(object sender, RoutedEventArgs args)
+    private async void CompareModels(object sender, RoutedEventArgs args)
     {
-        try
+        var left = LeftPicker.SelectedReport;
+        var right = RightPicker.SelectedReport;
+        if (left.ValueKind == JsonValueKind.Undefined || right.ValueKind == JsonValueKind.Undefined)
         {
-            var environment = await BrowserHost.CreateEnvironmentAsync(console: false);
-            if (closed)
-                return;
-
-            await Task.WhenAll(tabs.Select(tab => LoadTabAsync(tab.Value, environment, tab.Key)));
-
-            if (!closed)
-            {
-                ShowView(InspectorView);
-                Status.Visibility = Visibility.Collapsed;
-            }
-        }
-        catch (Exception error)
-        {
-            Status.Text = $"Could not start AI Model Inspector. {error.Message}";
-        }
-    }
-
-    private async Task LoadTabAsync(WebView2 view, CoreWebView2Environment environment, string path)
-    {
-        await InitializeViewAsync(view, environment);
-        if (closed)
+            CompareStatus.Text = "Select both models.";
             return;
-
-        var browser = view.CoreWebView2;
-        var loaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        void CompleteNavigation(object? sender, CoreWebView2NavigationCompletedEventArgs args)
-        {
-            if (args.IsSuccess)
-                loaded.TrySetResult();
-            else
-                loaded.TrySetException(new InvalidOperationException($"Could not load {path} ({args.WebErrorStatus})."));
         }
 
-        browser.NavigationCompleted += CompleteNavigation;
+        ClearComparison(sender, args);
+        using var request = new CancellationTokenSource();
+        comparisonWork = request;
+        CompareStatus.Text = "Comparing inspected fields…";
         try
         {
-            browser.Navigate(BrowserHost.Origin + path);
-            await loaded.Task;
+            var completed = await Task.Run(() => ReportComparison.Compare(left, right, request.Token), request.Token);
+            if (request.IsCancellationRequested)
+                return;
+            comparison = completed;
+            var changed = comparison.Count(row => row.Status != "Unchanged");
+            CompareStatus.Text = $"{changed:N0} differences in {comparison.Count:N0} fields";
+            ExportComparison.IsEnabled = true;
+            FilterComparison(sender, args);
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+        catch (InvalidOperationException error)
+        {
+            CompareStatus.Text = error.Message;
+        }
+        catch (ArgumentException error)
+        {
+            CompareStatus.Text = error.Message;
         }
         finally
         {
-            browser.NavigationCompleted -= CompleteNavigation;
+            if (comparisonWork == request)
+                comparisonWork = null;
         }
     }
 
-    private async Task InitializeViewAsync(WebView2 view, CoreWebView2Environment environment)
+    private void ClearComparison(object? sender, EventArgs args)
     {
-        await view.EnsureCoreWebView2Async(environment);
-        if (!closed)
-            BrowserHost.Configure(view.CoreWebView2, OpenExternal, uri => FollowPageLink(view, uri));
+        comparisonWork?.Cancel();
+        comparison = [];
+        ComparisonGrid.ItemsSource = null;
+        CompareStatus.Text = "";
+        ExportComparison.IsEnabled = false;
     }
 
-    private bool FollowPageLink(WebView2 source, Uri page)
+    private void FilterComparison(object sender, RoutedEventArgs args)
     {
-        // WebView2 also marks the initial host navigations as user initiated.
-        if (activeView is null)
-            return false;
-
-        if (tabs.TryGetValue(page.AbsolutePath, out var tab) && page.Query.Length == 0)
-        {
-            ShowView(tab);
-            if (page.Fragment.Length > 0)
-                _ = ScrollToFragmentAsync(tab, page.Fragment);
-            return true;
-        }
-
-        if (source == OtherPageView)
-            return false;
-
-        _ = OpenOtherPageAsync(source, page);
-        return true;
-    }
-
-    private static async Task ScrollToFragmentAsync(WebView2 view, string fragment)
-    {
-        var hash = JsonSerializer.Serialize(fragment);
-        await view.ExecuteScriptAsync($$"""
-            if (location.hash === {{hash}}) {
-                document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView();
-            } else {
-                location.hash = {{hash}};
-            }
-            """);
-    }
-
-    private async Task OpenOtherPageAsync(WebView2 source, Uri page)
-    {
-        try
-        {
-            otherPageInitialization ??= InitializeViewAsync(OtherPageView, source.CoreWebView2.Environment);
-            await otherPageInitialization;
-            if (closed || activeView != source)
-                return;
-
-            OtherPageView.CoreWebView2.Navigate(page.AbsoluteUri);
-            ShowView(OtherPageView);
-        }
-        catch (Exception error)
-        {
-            if (!closed)
-                MessageBox.Show(this, error.Message, "Could not open page");
-        }
-    }
-
-    private void ShowView(WebView2 view)
-    {
-        if (view == activeView)
+        if (ComparisonGrid is null)
             return;
-
-        if (activeView is not null)
-            activeView.Visibility = Visibility.Hidden;
-        activeView = view;
-        view.Visibility = Visibility.Visible;
-        view.Focus();
+        var term = CompareFilter.Text.Trim();
+        ComparisonGrid.ItemsSource = comparison.Where(row =>
+            (ShowEqual.IsChecked == true || row.Status != "Unchanged") &&
+            (term.Length == 0 || row.Name.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+             row.Left.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+             row.Right.Contains(term, StringComparison.OrdinalIgnoreCase))).ToArray();
     }
 
-    private void OpenExternal(Uri uri)
+    private async void SaveComparison(object sender, RoutedEventArgs args) =>
+        await SaveJsonAsync(comparison.Select(row => new { row.Name, row.Status, row.LeftValue, row.RightValue }), "model-comparison.json");
+
+    private async void OpenSample(object sender, RoutedEventArgs args)
     {
+        if (sender is not Button { Tag: string id })
+            return;
+        sampleWork?.Cancel();
+        using var request = new CancellationTokenSource();
+        sampleWork = request;
+        SampleStatus.Text = "Opening bundled report…";
         try
         {
-            Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true })?.Dispose();
+            var path = Path.Combine(AppContext.BaseDirectory, "Samples", id + ".json");
+            await using var stream = File.OpenRead(path);
+            using var document = await JsonDocument.ParseAsync(stream, cancellationToken: request.Token);
+            if (request.IsCancellationRequested)
+                return;
+            SampleReport.ShowDocument(document.RootElement.Clone());
+            SampleStatus.Text = "Bundled sample report";
         }
-        catch (Win32Exception error)
+        catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
         {
-            MessageBox.Show(this, error.Message, "Could not open link");
+            if (!request.IsCancellationRequested)
+                SampleStatus.Text = error.Message;
+        }
+        finally
+        {
+            if (sampleWork == request)
+                sampleWork = null;
+        }
+    }
+
+    private void SelectReference(object sender, SelectionChangedEventArgs args)
+    {
+        if (ReferencePicker.SelectedItem is ReferenceGuide guide)
+            ReferenceViewer.Document = ReferenceContent.Load(guide);
+    }
+
+    internal static async Task SaveJsonAsync(object report, string name)
+    {
+        var dialog = new SaveFileDialog { Filter = "JSON reports (*.json)|*.json", FileName = name };
+        if (dialog.ShowDialog() != true)
+            return;
+        var temporary = Path.Combine(Path.GetDirectoryName(dialog.FileName)!, $".inspector-{Guid.NewGuid():N}.tmp");
+        try
+        {
+            await using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                             65536, FileOptions.Asynchronous | FileOptions.SequentialScan))
+                await JsonSerializer.SerializeAsync(stream, report, ReportJson);
+            File.Move(temporary, dialog.FileName, overwrite: true);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        {
+            MessageBox.Show(error.Message, "Could not save report", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally
+        {
+            try { File.Delete(temporary); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
         }
     }
 
     protected override void OnClosed(EventArgs args)
     {
-        closed = true;
-        foreach (var tab in tabs.Values)
-            tab.Dispose();
-        OtherPageView.Dispose();
+        InspectPicker.Cancel();
+        LeftPicker.Cancel();
+        RightPicker.Cancel();
+        comparisonWork?.Cancel();
+        sampleWork?.Cancel();
         base.OnClosed(args);
     }
 }

@@ -6,5 +6,10 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Engine/Inspector.Engine.csproj" />
+    <Content Include="../../public/samples/*.json" Link="Samples/%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../../public/docs/*.html;../../public/*-viewer.html;../../public/about.html;../../public/privacy.html"
+             Link="Reference/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

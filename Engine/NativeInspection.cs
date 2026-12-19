@@ -7,6 +7,8 @@ using System.Text.RegularExpressions;
 
 namespace Inspector.Engine;
 
+public sealed record GgufPair(string ModelPath, string ProjectorPath);
+
 public sealed record NativeModelSelection(
     SelectedFile Primary, string Format, IReadOnlyList<SelectedFile> Files,
     Func<bool, CancellationToken, Dictionary<string, object?>> Inspect);

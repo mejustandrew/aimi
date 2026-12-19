@@ -1,0 +1,23 @@
+<UserControl x:Class="Inspector.Gui.ModelPicker"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             AllowDrop="True" DragOver="CheckDrop" Drop="DropFiles">
+    <Border BorderBrush="#D4DCE7" BorderThickness="1" CornerRadius="4" Padding="12" Background="#F8FAFC">
+        <StackPanel>
+            <TextBlock x:Name="PickerLabel" FontWeight="SemiBold" Margin="0,0,0,7"/>
+            <WrapPanel>
+                <Button Content="Open files…" Click="OpenFiles"/>
+                <Button Content="Open folder…" Click="OpenFolder"/>
+                <Button x:Name="InventoryButton" Content="Inventory folder…" Click="OpenInventory" Visibility="Collapsed"/>
+                <Button x:Name="PairButton" Content="Choose GGUF pair…" Click="ChoosePair"/>
+                <Button x:Name="HashButton" Content="Calculate SHA-256" Click="CalculateHash" Visibility="Collapsed"/>
+                <Button x:Name="CancelButton" Content="Cancel" Click="CancelWork" Visibility="Collapsed"/>
+                <Button x:Name="ClearButton" Content="Clear" Click="ClearSelection" IsEnabled="False"/>
+            </WrapPanel>
+            <ComboBox x:Name="Results" Margin="0,8,0,0" SelectionChanged="SelectReport" Visibility="Collapsed"
+                      DisplayMemberPath="Label" AutomationProperties.Name="Inspected models"/>
+            <TextBlock x:Name="Status" Text="You can also drop files or a folder here." Margin="0,7,0,0"
+                       TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+        </StackPanel>
+    </Border>
+</UserControl>

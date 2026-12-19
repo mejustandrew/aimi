@@ -8,5 +8,8 @@
         <TextBlock x:Name="Status" Text="Starting AI Model Inspector…" TextWrapping="Wrap" Margin="24"
                    HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="580" />
         <wv:WebView2 x:Name="InspectorView" Visibility="Hidden" />
+        <wv:WebView2 x:Name="CompareView" Visibility="Hidden" />
+        <wv:WebView2 x:Name="SamplesView" Visibility="Hidden" />
+        <wv:WebView2 x:Name="OtherPageView" Visibility="Hidden" />
     </Grid>
 </Window>

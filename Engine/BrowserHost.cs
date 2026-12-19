@@ -21,7 +21,8 @@ public sealed class BrowserHost
         return CoreWebView2Environment.CreateAsync(userDataFolder: profile);
     }
 
-    public static void Configure(CoreWebView2 browser, Action<Uri>? openExternal = null)
+    public static void Configure(CoreWebView2 browser, Action<Uri>? openExternal = null,
+        Func<Uri, bool>? handlePageLink = null)
     {
         var routes = Directory.EnumerateFiles(AssetDirectory, "*.html", SearchOption.AllDirectories)
             .Select(file => "/" + Path.GetRelativePath(AssetDirectory, file).Replace('\\', '/'))
@@ -46,12 +47,23 @@ public sealed class BrowserHost
                 return;
             }
 
-            if (openExternal is null || !routes.TryGetValue(uri.AbsolutePath.TrimEnd('/'), out var target))
+            if (openExternal is null)
                 return;
 
+            var page = routes.TryGetValue(uri.AbsolutePath.TrimEnd('/'), out var target)
+                ? new UriBuilder(uri) { Path = target }.Uri
+                : uri;
+            if (args.IsUserInitiated && handlePageLink?.Invoke(page) == true)
+            {
+                args.Cancel = true;
+                return;
+            }
+
+            if (page == uri)
+                return;
             args.Cancel = true;
             await Task.Yield();
-            browser.Navigate(new UriBuilder(uri) { Path = target }.Uri.AbsoluteUri);
+            browser.Navigate(page.AbsoluteUri);
         };
         browser.NewWindowRequested += (_, args) =>
         {

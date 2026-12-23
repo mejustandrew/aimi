@@ -2,6 +2,8 @@ using System.IO;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using Inspector.Engine;
 using Microsoft.Win32;
 
 namespace Inspector.Gui;
@@ -14,11 +16,18 @@ public partial class MainWindow : Window
     private CancellationTokenSource? comparisonWork;
     private CancellationTokenSource? sampleWork;
     private bool referenceLoaded;
+    private const double NarrowWidth = 760;
+    private bool? sidebarPreference;
+    private FrameworkElement? currentPage;
+    private ModelPicker.InputSelection? currentInput;
+    private readonly List<ModelPicker.InputSelection> recent = [];
+    private sealed record RecentItem(ModelPicker.InputSelection Selection, bool IsCurrent);
 
     public MainWindow()
     {
         InitializeComponent();
-        InspectPicker.SelectionChanged += (_, _) => InspectReport.ShowDocument(InspectPicker.SelectedReport);
+        InspectPicker.SelectionChanged += ShowInspection;
+        ShowPage(InspectPage);
         LeftPicker.SelectionChanged += ClearComparison;
         RightPicker.SelectionChanged += ClearComparison;
         ReferenceViewer.IsVisibleChanged += (_, _) =>
@@ -31,6 +40,117 @@ public partial class MainWindow : Window
             }
         };
     }
+
+    private void ResizeShell(object sender, SizeChangedEventArgs args) => UpdateSidebar();
+
+    private void ToggleSidebar(object sender, RoutedEventArgs args)
+    {
+        sidebarPreference = Sidebar.Visibility != Visibility.Visible;
+        UpdateSidebar();
+    }
+
+    private void UpdateSidebar()
+    {
+        if (Sidebar is null)
+            return;
+        var visible = sidebarPreference ?? ActualWidth >= NarrowWidth;
+        var visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        if (Sidebar.Visibility != visibility)
+        {
+            InspectReport?.PreserveScrollPosition();
+            SampleReport?.PreserveScrollPosition();
+            Sidebar.Visibility = visibility;
+        }
+        SidebarToggle.Content = visible ? "‹" : "›";
+        var label = visible ? "Hide sidebar" : "Show sidebar";
+        SidebarToggle.ToolTip = label;
+        System.Windows.Automation.AutomationProperties.SetName(SidebarToggle, label);
+    }
+
+    private void Navigate(object sender, RoutedEventArgs args)
+    {
+        var tag = (sender as FrameworkElement)?.Tag as string;
+        ShowPage(tag switch
+        {
+            "Memory" => MemoryPage,
+            "Compare" => ComparePage,
+            "Samples" => SamplesPage,
+            "Reference" => ReferencePage,
+            _ => InspectPage,
+        });
+    }
+
+    private void ShowPage(FrameworkElement page)
+    {
+        if (currentPage == page)
+            return;
+        if (currentPage is not null)
+            currentPage.Visibility = Visibility.Collapsed;
+        page.Visibility = Visibility.Visible;
+        currentPage = page;
+        Selector.SetIsSelected(MemoryNavigation, page == MemoryPage);
+        Selector.SetIsSelected(CompareNavigation, page == ComparePage);
+        RefreshRecent();
+    }
+
+    private void StartInspection(object sender, RoutedEventArgs args)
+    {
+        ShowPage(InspectPage);
+        InspectPicker.Reset();
+        InspectPicker.FocusOpenModel();
+    }
+
+    private async void InspectFolderModels(object sender, RoutedEventArgs args)
+    {
+        ShowPage(InspectPage);
+        await InspectPicker.PickFolderAsync(inventory: false);
+    }
+
+    private async void InspectPair(object sender, RoutedEventArgs args)
+    {
+        ShowPage(InspectPage);
+        await InspectPicker.PickPairAsync();
+    }
+
+    private async void OpenRecent(object sender, RoutedEventArgs args)
+    {
+        if (sender is not Button { DataContext: RecentItem item })
+            return;
+        ShowPage(InspectPage);
+        InspectPicker.Reset();
+        await InspectPicker.ReopenAsync(item.Selection);
+    }
+
+    private void ShowInspection(object? sender, EventArgs args)
+    {
+        var document = InspectPicker.SelectedReport;
+        var selection = InspectPicker.Selection;
+        var visible = document.ValueKind == JsonValueKind.Object;
+        var succeeded = visible && document.Field("status").Text() != "failed";
+        currentInput = succeeded ? selection : null;
+        if (currentInput is not null)
+        {
+            recent.RemoveAll(item => SameSelection(item, currentInput));
+            recent.Insert(0, currentInput);
+            if (recent.Count > 20)
+                recent.RemoveAt(recent.Count - 1);
+        }
+
+        PickerRow.Height = selection is null ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
+        ReportRow.Height = visible ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        InspectReport.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        InspectReport.ShowDocument(document, InspectPicker.ReportName, InspectPicker.ReportPath,
+            succeeded ? selection?.Command(document.Field("fileHash").ValueKind == JsonValueKind.Object) : null);
+        RefreshRecent();
+    }
+
+    private void RefreshRecent() => RecentItems.ItemsSource = recent.Select(item => new RecentItem(item,
+        currentPage == InspectPage && currentInput is not null && SameSelection(item, currentInput))).ToArray();
+
+    private static bool SameSelection(ModelPicker.InputSelection left, ModelPicker.InputSelection right) =>
+        left.Inventory == right.Inventory && left.Paths.SequenceEqual(right.Paths, StringComparer.OrdinalIgnoreCase) &&
+        StringComparer.OrdinalIgnoreCase.Equals(left.PairPaths?.Model, right.PairPaths?.Model) &&
+        StringComparer.OrdinalIgnoreCase.Equals(left.PairPaths?.Projector, right.PairPaths?.Projector);
 
     private async void CompareModels(object sender, RoutedEventArgs args)
     {
@@ -112,7 +232,7 @@ public partial class MainWindow : Window
             using var document = await JsonDocument.ParseAsync(stream, cancellationToken: request.Token);
             if (request.IsCancellationRequested)
                 return;
-            SampleReport.ShowDocument(document.RootElement.Clone());
+            SampleReport.ShowDocument(document.RootElement.Clone(), ((Button)sender).Content as string);
             SampleStatus.Text = "Bundled sample report";
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested) { }

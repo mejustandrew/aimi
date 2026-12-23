@@ -2,22 +2,38 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              AllowDrop="True" DragOver="CheckDrop" Drop="DropFiles">
-    <Border BorderBrush="#D4DCE7" BorderThickness="1" CornerRadius="4" Padding="12" Background="#F8FAFC">
+    <Border x:Name="PickerSurface" BorderBrush="{StaticResource DividerBrush}" BorderThickness="1"
+            CornerRadius="6" Padding="12" Background="{StaticResource SidebarBrush}">
         <StackPanel>
+            <StackPanel x:Name="DropHeading" Visibility="Collapsed" HorizontalAlignment="Center" Margin="0,0,0,14">
+                <TextBlock Text="&#xE896;" Style="{StaticResource FluentIcon}" FontSize="36"
+                           HorizontalAlignment="Center" Foreground="{StaticResource AccentBrush}" Margin="0,0,0,8"/>
+                <TextBlock Text="Inspect a model" Style="{StaticResource PageTitle}" HorizontalAlignment="Center" Margin="0,0,0,4"/>
+                <TextBlock Text="Drop model files or a folder here" Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Center"/>
+            </StackPanel>
             <TextBlock x:Name="PickerLabel" FontWeight="SemiBold" Margin="0,0,0,7"/>
-            <WrapPanel>
-                <Button Content="Open files…" Click="OpenFiles"/>
-                <Button Content="Open folder…" Click="OpenFolder"/>
-                <Button x:Name="InventoryButton" Content="Inventory folder…" Click="OpenInventory" Visibility="Collapsed"/>
+            <WrapPanel x:Name="PickerActions">
+                <Button x:Name="FilesButton" Content="Open files…" Click="OpenFiles"/>
+                <Button x:Name="FolderButton" Content="Open folder…" Click="OpenFolder"/>
                 <Button x:Name="PairButton" Content="Choose GGUF pair…" Click="ChoosePair"/>
                 <Button x:Name="HashButton" Content="Calculate SHA-256" Click="CalculateHash" Visibility="Collapsed"/>
                 <Button x:Name="CancelButton" Content="Cancel" Click="CancelWork" Visibility="Collapsed"/>
                 <Button x:Name="ClearButton" Content="Clear" Click="ClearSelection" IsEnabled="False"/>
             </WrapPanel>
-            <ComboBox x:Name="Results" Margin="0,8,0,0" SelectionChanged="SelectReport" Visibility="Collapsed"
+            <ComboBox x:Name="Results" Margin="0,4,0,0" SelectionChanged="SelectReport" Visibility="Collapsed"
                       DisplayMemberPath="Label" AutomationProperties.Name="Inspected models"/>
-            <TextBlock x:Name="Status" Text="You can also drop files or a folder here." Margin="0,7,0,0"
-                       TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+            <TextBlock x:Name="Status" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"
+                       Foreground="{StaticResource MutedBrush}">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Style.Triggers>
+                            <Trigger Property="Text" Value="">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                            </Trigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
         </StackPanel>
     </Border>
 </UserControl>

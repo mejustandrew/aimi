@@ -3,39 +3,104 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:Inspector.Gui"
         Title="AI Model Inspector" Width="1140" Height="780" MinWidth="580" MinHeight="480"
-        WindowStartupLocation="CenterScreen" Background="#F4F6FA" Foreground="#182636"
-        FontFamily="Segoe UI" FontSize="14" UseLayoutRounding="True">
-    <Window.Resources>
-        <Style TargetType="Button">
-            <Setter Property="Padding" Value="11,5"/>
-            <Setter Property="Margin" Value="0,0,8,0"/>
-            <Setter Property="MinHeight" Value="30"/>
-        </Style>
-        <Style TargetType="TabItem">
-            <Setter Property="Padding" Value="18,7"/>
-        </Style>
-    </Window.Resources>
-    <Grid Margin="24,18">
+        WindowStartupLocation="CenterScreen" Background="White" Foreground="{StaticResource InkBrush}"
+        FontFamily="Segoe UI" FontSize="14" UseLayoutRounding="True" SizeChanged="ResizeShell">
+    <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
-        <TextBlock Text="AI Model Inspector" FontSize="26" FontWeight="SemiBold" Margin="0,0,0,16"/>
-        <TabControl Grid.Row="1" x:Name="Navigation" Background="White">
-            <TabItem Header="_Inspect" x:Name="InspectTab">
-                <Grid Margin="16">
-                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                    <local:ModelPicker x:Name="InspectPicker" Label="Model files or folder" SupportsInventory="True"/>
-                    <local:ReportView x:Name="InspectReport" Grid.Row="1" Margin="0,12,0,0"/>
+        <Border Background="{StaticResource SidebarBrush}" BorderBrush="{StaticResource DividerBrush}" BorderThickness="0,0,0,1">
+            <DockPanel Margin="10,4">
+                <Button x:Name="SidebarToggle" Content="‹" FontSize="21" Width="32" Padding="0"
+                        Click="ToggleSidebar" Style="{StaticResource QuietButton}"
+                        AutomationProperties.Name="Hide sidebar" ToolTip="Hide sidebar"/>
+                <Menu DockPanel.Dock="Right" Background="Transparent" HorizontalAlignment="Right">
+                    <MenuItem Header="_More">
+                        <MenuItem Header="_Samples" Click="Navigate" Tag="Samples"/>
+                        <MenuItem Header="_Reference" Click="Navigate" Tag="Reference"/>
+                        <Separator/>
+                        <MenuItem Header="Inspect folder _models…" Click="InspectFolderModels"/>
+                        <MenuItem Header="Choose _GGUF pair…" Click="InspectPair"/>
+                    </MenuItem>
+                </Menu>
+            </DockPanel>
+        </Border>
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <Border x:Name="Sidebar" Width="224" Background="{StaticResource SidebarBrush}"
+                    BorderBrush="{StaticResource DividerBrush}" BorderThickness="0,0,1,0">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Margin="12,18">
+                        <Button Click="StartInspection" Style="{StaticResource PrimaryButton}" Margin="0,0,0,4"
+                                AutomationProperties.Name="Inspect a new model">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE710;" Style="{StaticResource FluentIcon}"/>
+                                <AccessText Text="_Inspect a new model"/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="MemoryNavigation" Click="Navigate" Tag="Memory" Style="{StaticResource NavigationButton}"
+                                AutomationProperties.Name="Memory Estimator">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE8EF;" Style="{StaticResource FluentIcon}"/>
+                                <AccessText Text="Memory _Estimator"/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="CompareNavigation" Click="Navigate" Tag="Compare" Style="{StaticResource NavigationButton}"
+                                AutomationProperties.Name="Model Comparator">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE8F1;" Style="{StaticResource FluentIcon}"/>
+                                <AccessText Text="Model _Comparator"/>
+                            </StackPanel>
+                        </Button>
+                        <TextBlock Text="RECENT" Foreground="{StaticResource MutedBrush}" FontSize="12"
+                                   FontWeight="SemiBold" Margin="8,20,0,6"/>
+                        <ItemsControl x:Name="RecentItems">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Button Click="OpenRecent" ToolTip="{Binding Selection.InputPath}"
+                                            AutomationProperties.Name="{Binding Selection.Title}">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource NavigationButton}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsCurrent}" Value="True">
+                                                        <Setter Property="Selector.IsSelected" Value="True"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                            <TextBlock Text="{Binding Selection.Icon}" Style="{StaticResource FluentIcon}"/>
+                                            <TextBlock Grid.Column="1" Text="{Binding Selection.Title}" TextTrimming="CharacterEllipsis"/>
+                                        </Grid>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+            <Grid Grid.Column="1" x:Name="ContentHost">
+                <Grid x:Name="InspectPage" Margin="24,12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition x:Name="PickerRow" Height="*"/>
+                        <RowDefinition x:Name="ReportRow" Height="0"/>
+                    </Grid.RowDefinitions>
+                    <local:ModelPicker x:Name="InspectPicker" ExplorerLayout="True"/>
+                    <local:ReportView x:Name="InspectReport" Grid.Row="1" CloseRequested="StartInspection" Visibility="Collapsed"/>
                 </Grid>
-            </TabItem>
-            <TabItem Header="_Compare">
-                <Grid Margin="16">
-                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                <Grid x:Name="ComparePage" Margin="24,16" Visibility="Collapsed">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                     <Grid>
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                         <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
-                        <local:ModelPicker x:Name="LeftPicker" Label="Model A" Margin="0,0,8,0"/>
-                        <local:ModelPicker x:Name="RightPicker" Label="Model B" Grid.Column="1" Margin="8,0,0,0"/>
+                        <TextBlock Grid.ColumnSpan="2" Text="Model Comparator" Style="{StaticResource PageTitle}"/>
+                        <local:ModelPicker x:Name="LeftPicker" Grid.Row="1" Label="Model A" Margin="0,0,8,0"/>
+                        <local:ModelPicker x:Name="RightPicker" Grid.Row="1" Label="Model B" Grid.Column="1" Margin="8,0,0,0"/>
                     </Grid>
                     <WrapPanel Grid.Row="1" Margin="0,12">
                         <Button Content="Compare reports" Click="CompareModels"/>
@@ -44,7 +109,6 @@
                                   Checked="FilterComparison" Unchecked="FilterComparison"/>
                         <TextBox x:Name="CompareFilter" Width="140" Margin="0,0,8,0" VerticalContentAlignment="Center"
                                  TextChanged="FilterComparison" AutomationProperties.Name="Filter comparison fields"/>
-                        <TextBlock x:Name="CompareStatus" Margin="8,0" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
                     </WrapPanel>
                     <DataGrid Grid.Row="2" x:Name="ComparisonGrid" IsReadOnly="True" CanUserAddRows="False" AutoGenerateColumns="False"
                               HeadersVisibility="Column" EnableRowVirtualization="True">
@@ -55,10 +119,9 @@
                             <DataGridTextColumn Header="Model B" Binding="{Binding Right}" Width="3*"/>
                         </DataGrid.Columns>
                     </DataGrid>
+                    <TextBlock Grid.Row="3" x:Name="CompareStatus" Margin="0,6,0,0" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
                 </Grid>
-            </TabItem>
-            <TabItem Header="_Samples">
-                <Grid Margin="16">
+                <Grid x:Name="SamplesPage" Margin="24,16" Visibility="Collapsed">
                     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
                     <WrapPanel>
                         <Button Content="NVIDIA Nemotron 3.5 Bolt E4B 4GB" Click="OpenSample" Tag="nvidia-nemotron-3-5-bolt-e4b-4gb"/>
@@ -67,18 +130,15 @@
                     </WrapPanel>
                     <local:ReportView Grid.Row="1" x:Name="SampleReport" Margin="0,12,0,0"/>
                 </Grid>
-            </TabItem>
-            <TabItem Header="_Memory Estimator">
-                <local:MemoryPlanner Margin="16"/>
-            </TabItem>
-            <TabItem Header="_Reference">
-                <DockPanel Margin="16">
+                <local:MemoryPlanner x:Name="MemoryPage" Margin="24,16" Visibility="Collapsed"/>
+                <DockPanel x:Name="ReferencePage" Margin="24,16" Visibility="Collapsed">
+                    <TextBlock DockPanel.Dock="Top" Text="Reference" Style="{StaticResource PageTitle}"/>
                     <ComboBox DockPanel.Dock="Top" x:Name="ReferencePicker" Margin="0,0,0,8"
                               DisplayMemberPath="Title" AutomationProperties.Name="Reference guide"
                               SelectionChanged="SelectReference"/>
                     <FlowDocumentScrollViewer VerticalScrollBarVisibility="Auto" x:Name="ReferenceViewer"/>
                 </DockPanel>
-            </TabItem>
-        </TabControl>
+            </Grid>
+        </Grid>
     </Grid>
 </Window>

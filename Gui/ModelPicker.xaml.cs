@@ -19,12 +19,43 @@ public partial class ModelPicker : UserControl
             Report.Field("status").Text() is "complete" or "partial" ? Candidate.Primary.FullPath : null;
     }
 
+    internal sealed record InputSelection(string[] Paths, bool Inventory, (string Model, string Projector)? PairPaths)
+    {
+        internal string? PreferredModel { get; init; }
+        internal GgufPair? ResolvedPair { get; init; }
+        internal bool IsFolder { get; init; }
+        public string InputPath => string.Join(Environment.NewLine, Paths);
+        public string Title => Path.GetFileName(Path.TrimEndingDirectorySeparator(IsFolder ? Paths[0] : PreferredModel ?? Paths[0])) is { Length: > 0 } name
+            ? name : Paths[0];
+        public string Icon => IsFolder ? "\uE8B7" : "\uE7C3";
+
+        internal string Command(bool fingerprint)
+        {
+            var arguments = new List<string> { "ai-model-inspector-cli", Inventory ? "inventory" : "inspect" };
+            if (ResolvedPair is { } pair)
+                arguments.AddRange(["--model", Quote(pair.ModelPath), "--projector", Quote(pair.ProjectorPath)]);
+            if (fingerprint)
+                arguments.Add("--sha256");
+            arguments.Add("--");
+            arguments.AddRange(Paths.Select(Quote));
+            return string.Join(" ", arguments);
+        }
+
+        private static string Quote(string value) =>
+            "'" + value.Replace("'", "''").Replace("‘", "‘‘").Replace("’", "’’").Replace("‚", "‚‚").Replace("‛", "‛‛") + "'";
+    }
+
+    private InputSelection? input;
     private CancellationTokenSource? work;
     private CancellationTokenSource? selectionWork;
 
     public event EventHandler? SelectionChanged;
 
-    public ModelPicker() => InitializeComponent();
+    public ModelPicker()
+    {
+        InitializeComponent();
+        ExplorerLayout = false;
+    }
 
     public string Label
     {
@@ -32,13 +63,29 @@ public partial class ModelPicker : UserControl
         set => PickerLabel.Text = value;
     }
 
-    public bool SupportsInventory
+    public bool ExplorerLayout
     {
-        get => InventoryButton.Visibility == Visibility.Visible;
-        set => InventoryButton.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+        get;
+        set
+        {
+            field = value;
+            Status.Text = value ? "" : "You can also drop files or a folder here.";
+            UpdateActions();
+        }
     }
 
     public JsonElement SelectedReport => (Results.SelectedItem as PickerResult)?.Report ?? default;
+
+    internal InputSelection? Selection => input is { } selection && Results.SelectedItem is PickerResult result
+        ? selection with { PreferredModel = result.Candidate?.Primary.FullPath }
+        : null;
+
+    internal string? ReportName => Results.SelectedItem is PickerResult result
+        ? result.Candidate?.Primary.Name ?? result.Label : null;
+
+    internal string? ReportPath => (Results.SelectedItem as PickerResult)?.Candidate?.Primary.FullPath ?? input?.InputPath;
+
+    internal Task ReopenAsync(InputSelection selection) => LoadAsync(selection.Paths, selection.Inventory, selection.PairPaths, selection.PreferredModel);
 
     private async void OpenFiles(object sender, RoutedEventArgs args)
     {
@@ -47,21 +94,18 @@ public partial class ModelPicker : UserControl
             await LoadAsync(picker.FileNames);
     }
 
-    private async void OpenFolder(object sender, RoutedEventArgs args)
+    private async void OpenFolder(object sender, RoutedEventArgs args) => await PickFolderAsync(ExplorerLayout);
+
+    internal async Task PickFolderAsync(bool inventory)
     {
-        var picker = new OpenFolderDialog { Title = "Open model folder" };
+        var picker = new OpenFolderDialog { Title = inventory ? "Open folder for inventory" : "Open model folder" };
         if (picker.ShowDialog() == true)
-            await LoadAsync([picker.FolderName]);
+            await LoadAsync([picker.FolderName], inventory);
     }
 
-    private async void OpenInventory(object sender, RoutedEventArgs args)
-    {
-        var picker = new OpenFolderDialog { Title = "Open folder for inventory" };
-        if (picker.ShowDialog() == true)
-            await LoadAsync([picker.FolderName], inventory: true);
-    }
+    private async void ChoosePair(object sender, RoutedEventArgs args) => await PickPairAsync();
 
-    private async void ChoosePair(object sender, RoutedEventArgs args)
+    internal async Task PickPairAsync()
     {
         const string filter = "GGUF models (*.gguf)|*.gguf|All files (*.*)|*.*";
         var model = new OpenFileDialog { Title = "Select the GGUF language model", Filter = filter };
@@ -83,38 +127,48 @@ public partial class ModelPicker : UserControl
         if (args.Data.GetData(DataFormats.FileDrop) is string[] { Length: > 0 } paths)
         {
             args.Handled = true;
-            await LoadAsync(paths, inventory: SupportsInventory && paths.Length == 1 && Directory.Exists(paths[0]));
+            await LoadAsync(paths, inventory: ExplorerLayout && paths.Length == 1 && Directory.Exists(paths[0]));
         }
     }
 
-    private async Task LoadAsync(string[] paths, bool inventory = false, (string Model, string Projector)? pairPaths = null)
+    private async Task LoadAsync(string[] paths, bool inventory = false, (string Model, string Projector)? pairPaths = null, string? preferredModel = null)
     {
         var request = BeginWork(inventory ? "Reading folder inventory…" : "Inspecting model metadata…");
         using (request)
         {
             try
             {
-                var loaded = await Task.Run(() =>
+                var (selection, loaded, selectedIndex) = await Task.Run(() =>
                 {
+                    paths = paths.Select(path => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path))).ToArray();
                     var files = SelectedFiles.Expand(paths, request.Token);
+                    var selection = new InputSelection(paths, inventory, pairPaths)
+                    {
+                        IsFolder = paths.Length == 1 && Directory.Exists(paths[0]),
+                    };
                     if (inventory)
                     {
                         var report = JsonSerializer.SerializeToElement(NativeInspection.Inventory(files, request.Token), MainWindow.ReportData);
-                        return new[] { new PickerResult(Path.GetFileName(Path.TrimEndingDirectorySeparator(paths[0])), report) };
+                        return (selection, new[] { new PickerResult(selection.Title, report) }, 0);
                     }
 
                     GgufPair? pair = pairPaths is { } explicitPair ? new GgufPair(
                         files.First(file => SameFile(file.FullPath, explicitPair.Model)).Path,
                         files.First(file => SameFile(file.FullPath, explicitPair.Projector)).Path) : null;
                     var candidates = NativeInspection.Resolve(files, pair, request.Token);
-                    return candidates.Select((candidate, index) => new PickerResult(candidate.Primary.Path,
-                        index == 0 ? InspectCandidate(candidate, request.Token) : default, candidate)).ToArray();
+                    var preferredIndex = preferredModel is null ? 0 : candidates.ToList().FindIndex(candidate =>
+                        candidate.Primary.FullPath.Equals(preferredModel, StringComparison.OrdinalIgnoreCase));
+                    var selectedIndex = Math.Max(0, preferredIndex);
+                    var results = candidates.Select((candidate, index) => new PickerResult(candidate.Primary.Path,
+                        index == selectedIndex ? InspectCandidate(candidate, request.Token) : default, candidate)).ToArray();
+                    return (selection with { ResolvedPair = pair }, results, selectedIndex);
                 }, request.Token);
                 if (request.IsCancellationRequested)
                     return;
+                input = selection;
                 Results.ItemsSource = loaded;
                 Results.Visibility = loaded.Length > 1 ? Visibility.Visible : Visibility.Collapsed;
-                Results.SelectedIndex = 0;
+                Results.SelectedIndex = selectedIndex;
                 ClearButton.IsEnabled = true;
                 Status.Text = loaded.Length == 1 ? StatusText(loaded[0]) : $"{loaded.Length:N0} models found";
             }
@@ -156,7 +210,7 @@ public partial class ModelPicker : UserControl
         }
     }
 
-    private static string StatusText(PickerResult item) => item.Report.Field("status").Text() == "failed"
+    private string StatusText(PickerResult item) => ExplorerLayout ? "" : item.Report.Field("status").Text() == "failed"
         ? item.Label + " (inspection failed)" : item.Label;
 
     private async void SelectReport(object sender, SelectionChangedEventArgs args)
@@ -225,6 +279,21 @@ public partial class ModelPicker : UserControl
             selected.Report.Field("fileHash").ValueKind == JsonValueKind.Undefined ? Visibility.Visible : Visibility.Collapsed;
         HashButton.IsEnabled = work is null;
         CancelButton.Visibility = work is null ? Visibility.Collapsed : Visibility.Visible;
+
+        var showStart = ExplorerLayout && selected is null;
+        DropHeading.Visibility = showStart ? Visibility.Visible : Visibility.Collapsed;
+        PickerLabel.Visibility = ExplorerLayout ? Visibility.Collapsed : Visibility.Visible;
+        FilesButton.Content = ExplorerLayout ? "Open model" : "Open files…";
+        FolderButton.Content = ExplorerLayout ? "Open folder" : "Open folder…";
+        FilesButton.Visibility = FolderButton.Visibility = !ExplorerLayout || showStart ? Visibility.Visible : Visibility.Collapsed;
+        PairButton.Visibility = ClearButton.Visibility = ExplorerLayout ? Visibility.Collapsed : Visibility.Visible;
+        VerticalAlignment = showStart ? VerticalAlignment.Center : VerticalAlignment.Top;
+        PickerActions.HorizontalAlignment = showStart ? HorizontalAlignment.Center : HorizontalAlignment.Left;
+        Status.TextAlignment = showStart ? TextAlignment.Center : TextAlignment.Left;
+        PickerSurface.Padding = showStart ? new Thickness(16, 38, 16, 34) : ExplorerLayout ? new Thickness(0) : new Thickness(12);
+        PickerSurface.Background = ExplorerLayout && !showStart ? System.Windows.Media.Brushes.Transparent :
+            (System.Windows.Media.Brush)FindResource("SidebarBrush");
+        PickerSurface.BorderThickness = ExplorerLayout && !showStart ? new Thickness(0) : new Thickness(1);
     }
 
     private async void CalculateHash(object sender, RoutedEventArgs args)
@@ -236,12 +305,17 @@ public partial class ModelPicker : UserControl
         {
             try
             {
-                var fingerprint = await Task.Run(() => NativeInspection.Fingerprint(path, request.Token), request.Token);
+                var report = selected.Report;
+                var withFingerprint = await Task.Run(() =>
+                {
+                    var fingerprint = NativeInspection.Fingerprint(path, request.Token);
+                    var updated = JsonNode.Parse(report.GetRawText(), documentOptions: new() { MaxDepth = 256 })!.AsObject();
+                    updated["fileHash"] = JsonSerializer.SerializeToNode(fingerprint);
+                    return JsonSerializer.SerializeToElement(updated, MainWindow.ReportData);
+                }, request.Token);
                 if (request.IsCancellationRequested)
                     return;
-                var updated = JsonNode.Parse(selected.Report.GetRawText(), documentOptions: new() { MaxDepth = 256 })!.AsObject();
-                updated["fileHash"] = JsonSerializer.SerializeToNode(fingerprint);
-                selected.Report = JsonSerializer.SerializeToElement(updated, MainWindow.ReportData);
+                selected.Report = withFingerprint;
                 if (Results.SelectedItem == selected)
                     SelectionChanged?.Invoke(this, EventArgs.Empty);
                 Status.Text = "SHA-256 calculated.";
@@ -267,14 +341,19 @@ public partial class ModelPicker : UserControl
 
     private void CancelWork(object sender, RoutedEventArgs args) => Cancel();
 
-    private void ClearSelection(object sender, RoutedEventArgs args)
+    private void ClearSelection(object sender, RoutedEventArgs args) => Reset();
+
+    internal void FocusOpenModel() => FilesButton.Focus();
+
+    internal void Reset()
     {
         Cancel();
         work = null;
+        input = null;
         Results.ItemsSource = null;
         Results.Visibility = Visibility.Collapsed;
         ClearButton.IsEnabled = false;
-        Status.Text = "You can also drop files or a folder here.";
+        Status.Text = ExplorerLayout ? "" : "You can also drop files or a folder here.";
         UpdateActions();
     }
 }

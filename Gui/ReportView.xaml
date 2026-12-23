@@ -2,57 +2,94 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Grid>
-        <TextBlock x:Name="EmptyState" Text="Open a model or folder to see its report here."
-                   Foreground="#4F6278" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-        <Grid x:Name="ReportPanel" Visibility="Collapsed">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="*"/>
-            </Grid.RowDefinitions>
-            <DockPanel Margin="0,0,0,8" LastChildFill="True">
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                    <Button Content="Export JSON…" Click="Export"/>
-                    <Button Content="Dependency graph…" x:Name="TraceButton" Click="OpenTrace" Visibility="Collapsed"/>
-                    <Button Content="Memory estimate…" x:Name="MemoryButton" Click="Estimate" Visibility="Collapsed"/>
-                </StackPanel>
-                <StackPanel>
-                    <TextBlock x:Name="Heading" FontWeight="SemiBold" FontSize="19"/>
-                    <TextBlock x:Name="ReportStatus" Foreground="#4F6278" TextWrapping="Wrap"/>
-                </StackPanel>
-            </DockPanel>
-            <Grid Grid.Row="1">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="180"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                <ListBox x:Name="Sections" DisplayMemberPath="Title" SelectionChanged="SelectSection"
-                         AutomationProperties.Name="Report sections"/>
-                <Grid Grid.Column="1" Margin="10,0,0,0">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="3*"/>
-                        <RowDefinition Height="5"/>
-                        <RowDefinition Height="*"/>
-                    </Grid.RowDefinitions>
-                    <DockPanel Margin="0,0,0,6" LastChildFill="False">
+        <TextBlock x:Name="EmptyState" Text="Choose a sample to see its report here."
+                   Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        <ScrollViewer x:Name="ReportPanel" Visibility="Collapsed" VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="0,0,8,12">
+                <DockPanel LastChildFill="True">
+                    <Button DockPanel.Dock="Right" x:Name="CloseButton" Click="Close" Content="&#xE8BB;"
+                            FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Width="30"
+                            Style="{StaticResource QuietButton}" Visibility="Collapsed" VerticalAlignment="Top"
+                            AutomationProperties.Name="Close report" ToolTip="Close report"/>
+                    <WrapPanel>
+                        <Button Content="Export JSON…" Click="Export"/>
+                        <Button Content="Dependency graph…" x:Name="TraceButton" Click="OpenTrace" Visibility="Collapsed"/>
+                        <Button Content="Memory estimate…" x:Name="MemoryButton" Click="Estimate" Visibility="Collapsed"/>
                         <Button Content="Back to parent report" Click="Back" x:Name="BackButton" Visibility="Collapsed"/>
-                        <Button Content="Open selected report" Click="OpenDetail" x:Name="OpenButton" IsEnabled="False"/>
-                        <TextBlock Text="Filter" VerticalAlignment="Center" Margin="2,0,5,0"/>
-                        <TextBox x:Name="Filter" Width="175" Margin="0,0,8,0" TextChanged="FilterRows"
-                                 AutomationProperties.Name="Filter report rows"/>
-                        <TextBlock x:Name="Count" Margin="6,0" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+                    </WrapPanel>
+                </DockPanel>
+                <WrapPanel Margin="0,6,0,0">
+                    <TextBlock x:Name="Heading" Style="{StaticResource PageTitle}" Margin="0,0,8,0"/>
+                    <Border Background="{StaticResource AccentWashBrush}" CornerRadius="5"
+                            Padding="7,3" VerticalAlignment="Center">
+                        <TextBlock x:Name="FormatBadge" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}"/>
+                    </Border>
+                </WrapPanel>
+                <TextBlock x:Name="ModelPath" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" FontSize="13"/>
+                <TextBlock x:Name="ReportStatus" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" FontSize="13"/>
+                <Border x:Name="WarningBanner" Background="#FFF4D9" BorderBrush="#E7C981" BorderThickness="1"
+                        CornerRadius="5" Padding="8,5" Margin="0,8,0,0" Visibility="Collapsed">
+                    <TextBlock x:Name="WarningSummary" Foreground="#684600" TextWrapping="Wrap" MaxHeight="64" TextTrimming="CharacterEllipsis"/>
+                </Border>
+                <ItemsControl x:Name="Metrics" Margin="0,8,0,0">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border BorderBrush="{StaticResource DividerBrush}" BorderThickness="0,0,1,0"
+                                    Padding="0,0,12,0" Margin="0,3,12,3" MinWidth="84">
+                                <StackPanel>
+                                    <TextBlock Text="{Binding Key}" Foreground="{StaticResource MutedBrush}" FontSize="12"/>
+                                    <TextBlock Text="{Binding Value}" FontSize="19" FontWeight="SemiBold" MaxWidth="190"
+                                               TextTrimming="CharacterEllipsis" ToolTip="{Binding Value}"/>
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <Border x:Name="CommandPanel" Background="{StaticResource AccentWashBrush}" CornerRadius="6"
+                        Padding="9,5" Margin="0,10,0,8" Visibility="Collapsed">
+                    <DockPanel>
+                        <Button x:Name="CopyButton" DockPanel.Dock="Right" Content="Copy CLI" Click="CopyCommand"
+                                AutomationProperties.Name="Copy CLI" Margin="6,0,0,0"/>
+                        <TextBlock x:Name="CommandText" FontFamily="Consolas" FontSize="12"
+                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                   ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
                     </DockPanel>
-                    <DataGrid Grid.Row="1" x:Name="Rows" AutoGenerateColumns="False" CanUserAddRows="False"
-                              IsReadOnly="True" HeadersVisibility="Column" EnableRowVirtualization="True"
-                              SelectionMode="Single" SelectionChanged="SelectRow" MouseDoubleClick="OpenDetail">
-                        <DataGrid.Columns>
-                            <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="2*"/>
-                            <DataGridTextColumn Header="Details" Binding="{Binding Summary}" Width="5*"/>
-                        </DataGrid.Columns>
-                    </DataGrid>
-                    <GridSplitter Grid.Row="2" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Background="#D4DCE7"/>
-                    <TextBox Grid.Row="3" x:Name="Detail" IsReadOnly="True" FontFamily="Consolas"
-                             FontSize="12" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
-                             AutomationProperties.Name="Selected row details"/>
-                </Grid>
+                </Border>
+                <StackPanel x:Name="Sections" Margin="0,5,0,0"/>
+            </StackPanel>
+        </ScrollViewer>
+        <ContentControl x:Name="SectionStorage" Visibility="Collapsed">
+            <Grid x:Name="SectionContent" Height="295" Margin="8,4,0,8">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="3*"/>
+                    <RowDefinition Height="5"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+                <WrapPanel Margin="0,0,0,5">
+                    <Button Content="Open selected report" Click="OpenDetail" x:Name="OpenButton" IsEnabled="False"/>
+                    <Label Content="_Filter" Target="{Binding ElementName=Filter}" VerticalAlignment="Center"/>
+                    <TextBox x:Name="Filter" Width="125" Margin="0,0,5,4" TextChanged="FilterRows"
+                             VerticalContentAlignment="Center" AutomationProperties.Name="Filter report rows"/>
+                    <TextBlock x:Name="Count" Margin="3,0" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+                </WrapPanel>
+                <DataGrid Grid.Row="1" x:Name="Rows" AutoGenerateColumns="False" CanUserAddRows="False"
+                          IsReadOnly="True" HeadersVisibility="Column" EnableRowVirtualization="True"
+                          SelectionMode="Single" SelectionChanged="SelectRow" MouseDoubleClick="OpenDetail">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="2*"/>
+                        <DataGridTextColumn Header="Details" Binding="{Binding Summary}" Width="5*"/>
+                    </DataGrid.Columns>
+                </DataGrid>
+                <GridSplitter Grid.Row="2" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                              Background="{StaticResource DividerBrush}"/>
+                <TextBox Grid.Row="3" x:Name="Detail" IsReadOnly="True" FontFamily="Consolas" FontSize="12"
+                         TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Selected row details"/>
             </Grid>
-        </Grid>
+        </ContentControl>
     </Grid>
 </UserControl>
